@@ -11,9 +11,11 @@ pip install haggle
 from haggle import KaggleDatasets
 
 s = KaggleDatasets()
-list(s.search("word frequency"))                 # refs: 'rtatman/english-word-frequency', ...
-files = s["rtatman/english-word-frequency"]      # downloaded the first time, then read from disk
-files["unigram_freq.csv"]                        # the bytes of one file, without unzipping
+list(s.search("word frequency"))  # refs: 'rtatman/english-word-frequency', ...
+files = s[
+    "rtatman/english-word-frequency"
+]  # downloaded the first time, then read from disk
+files["unigram_freq.csv"]  # the bytes of one file, without unzipping
 ```
 
 Searching and downloading need a free Kaggle account: see [Credentials](#credentials).
@@ -65,8 +67,8 @@ It asks Kaggle for at most ten pages; `max_n_pages=` changes that.
 from io import BytesIO
 
 files = s["rtatman/english-word-frequency"]
-list(files)                                              # ['unigram_freq.csv']
-df = pd.read_csv(BytesIO(files["unigram_freq.csv"]))     # 333333 rows: word, count
+list(files)  # ['unigram_freq.csv']
+df = pd.read_csv(BytesIO(files["unigram_freq.csv"]))  # 333333 rows: word, count
 ```
 
 ### Where things are kept
