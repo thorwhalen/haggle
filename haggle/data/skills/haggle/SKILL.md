@@ -32,7 +32,7 @@ for ref, r in list(found.items())[:10]:
 ```
 
 - Keys are refs (`owner/dataset`); values are dicts of what Kaggle says.
-- Filters: `sort_by` (hottest, votes, updated, active, published), `filetype` (csv, sqlite, json, bigQuery, parquet), `license` (cc, gpl, odb, other), `user`, `tagids`, `max_size` and `min_size` in bytes, `max_n_pages` (10 by default; each page is one request).
+- Filters: `sort_by` (hottest, votes, updated, active, published), `filetype` (csv, sqlite, json, bigQuery, and parquet with `kaggle` 2), `license` (cc, gpl, odb, other), `user`, `tagids`, `max_size` and `min_size` in bytes, `max_n_pages` (10 by default; each page is one request).
 - Kaggle's search matches words, not meaning: try two or three wordings before you say there is nothing.
 
 ## 2. Inspect before you download
@@ -42,7 +42,7 @@ r = s.describe("rtatman/english-word-frequency")  # description, licenses, keywo
 s.files("rtatman/english-word-frequency")  # [{"name": ..., "totalBytes": ...}, ...]
 ```
 
-Check three things: the **size** (`totalBytes`; ask the user before a download of several GB), the **licence** (tell the user what it allows when the data will be published or used commercially), and that the files hold what the task needs.
+Check three things: the **size** (add up `totalBytes` over `s.files(ref)`; ask the user before a download of several GB), the **licence** (tell the user what it allows when the data will be published or used commercially), and that the files hold what the task needs.
 
 ## 3. Download and read
 
@@ -65,7 +65,7 @@ df = pd.read_csv(io.BytesIO(files["unigram_freq.csv"]))
 
 | Error | What to do |
 |---|---|
-| `KaggleCredentialsError` | Only the user can fix it. Give them the message: it names the two ways (`kaggle auth login`, or a token in `KAGGLE_API_TOKEN` or `~/.kaggle/access_token`). Never ask them to paste a token into the chat |
+| `KaggleCredentialsError` | Only the user can fix it. Give them the message: it names the ways that work with the installed `kaggle` (version 2: `kaggle auth login`, or a token in `KAGGLE_API_TOKEN` or `~/.kaggle/access_token`; version 1, on Python 3.10: `~/.kaggle/kaggle.json`). Never ask them to paste a token into the chat |
 | `KeyError ... no such dataset, or it is private or needs its terms accepted` | Check the ref with a search; if it exists, the user opens the page in the message and accepts the terms |
 | HTTP 429 | Kaggle's rate limit: wait, and lower `max_n_pages` |
 

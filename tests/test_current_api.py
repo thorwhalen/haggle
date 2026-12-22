@@ -141,6 +141,8 @@ def test_describe_gives_the_full_record_and_keeps_it(s, client):
     assert full["ref"] == REF and full["url"].endswith("/datasets/ada/loaves")
     asked = len(client.asked)
     assert s.meta[REF] == full and len(client.asked) == asked  # from the local folder
+    s.search("another wording")  # finds it too, and knows less about it
+    assert s.meta[REF] == full
 
 
 def test_a_record_not_kept_is_asked_of_kaggle(s):
@@ -193,12 +195,77 @@ def test_what_an_older_haggle_kept_is_still_read(s, client):
 def test_without_credentials_the_error_says_what_to_do(monkeypatch, tmp_path):
     class Api:
         def authenticate(self):
-            print("help for a terminal")
+            print("help for a terminal\nError: the token is quoted")
             raise SystemExit(1)
 
     monkeypatch.setattr(dacc, "KaggleApi", Api)
-    with pytest.raises(KaggleCredentialsError, match="KAGGLE_API_TOKEN"):
-        KaggleDatasets(tmp_path).search("bread")
+    # kaggle 1 (Python 3.10) knows only the older credentials: never send its user to a token
+    for version, advice in (("2.2.6", "KAGGLE_API_TOKEN"), ("1.7.4.5", "kaggle.json")):
+        monkeypatch.setattr("importlib.metadata.version", lambda name, v=version: v)
+        with pytest.raises(KaggleCredentialsError, match=advice) as error:
+            KaggleDatasets(tmp_path).search("bread")
+        assert str(error.value).startswith("Error: the token is quoted")
+        assert "help for a terminal" not in str(error.value)
+    assert "KAGGLE_API_TOKEN" not in str(error.value)
+
+
+def test_one_call_never_loses_every_copy(s):
+    s[REF] = _zip(data_csv="x")
+    for store in (s, s.meta):
+        with pytest.raises(NotImplementedError, match="del s"):
+            store.clear()
+    assert list(s) == [REF]
+
+
+def test_only_the_files_of_a_zip_are_listed(s):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        z.writestr("audio/", "")
+        z.writestr("audio/a.wav", "beep")
+    s[REF] = data.getvalue()
+    assert dict(s[REF]) == {"audio/a.wav": b"beep"}
+
+
+def test_what_is_not_a_zip_is_never_kept(s, client):
+    client.body = b"<html>busy</html>"
+    with pytest.raises(OSError, match="not a zip"):
+        s[REF]
+    assert REF not in s
+
+
+def test_readers_look_before_they_download(client):
+    found = dacc.KaggleBytesDatasetReader(search="bread")
+    assert REF in found and "ada/rolls" not in found
+    assert {name for name, _ in client.asked} == {"list"}
+    assert dacc.KaggleDatasetInfoReader(search="bread").head()[0] == REF
+
+
+def test_nested_records_read_as_kaggle_objects_too():
+    kept = dacc._record({"tags": [{"name": "food", "scriptCount": 3}]})
+    assert kept.tags[0].name == "food" and kept.tags[0].script_count == 3
+
+
+def test_a_home_folder_is_found(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    assert KaggleDatasets("~/kdata").rootdir == os.path.expanduser("~/kdata")
+    assert (tmp_path / "kdata" / "zips").is_dir()
+
+
+def test_errors_of_a_search_and_of_an_unknown_dataset(s, client, monkeypatch):
+    client.fail = 401
+    with pytest.raises(KaggleCredentialsError):
+        s.search("bread")
+    client.fail = None
+
+    def refused(request):
+        answer = sdk.ApiGetDatasetMetadataResponse()
+        answer.error_message = "Dataset not found"
+        return answer
+
+    monkeypatch.setattr(client, "get_dataset_metadata", refused)
+    with pytest.raises(KeyError, match="ada/loaves: Dataset not found"):
+        s.describe(REF)
 
 
 def test_a_ref_never_leaves_the_folder(s):

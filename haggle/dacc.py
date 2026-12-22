@@ -22,11 +22,11 @@ import tempfile
 from collections.abc import Mapping, MutableMapping
 from functools import cached_property
 from pathlib import Path
+from zipfile import is_zipfile
 from urllib.parse import urlparse
 
 from dol import FilesOfZip
 from dol.trans import add_ipython_key_completions
-from dol.zipfiledol import ZipReader
 
 #: The ``kaggle`` package authenticates *when it is imported*, so it is imported (and the
 #: API authenticated) on first use, never at ``import haggle``. Assign a class here to
@@ -47,6 +47,26 @@ Kaggle needs credentials for this. Create a free account, then either:
   variable KAGGLE_API_TOKEN, or in the file ~/.kaggle/access_token.
 An older ~/.kaggle/kaggle.json, or KAGGLE_USERNAME with KAGGLE_KEY, still works."""
 
+#: ``kaggle`` 1, the last for Python 3.10, knows neither ``kaggle auth`` nor the tokens.
+CREDENTIALS_HELP_KAGGLE_1 = """\
+Kaggle needs credentials for this. Create a free account, make a legacy API key at
+https://www.kaggle.com/settings/api, and save the kaggle.json it gives as
+~/.kaggle/kaggle.json (or set KAGGLE_USERNAME and KAGGLE_KEY).
+The newer tokens need kaggle 2, which needs Python 3.11 or later."""
+
+
+def _credentials_error(said=""):
+    """The error to raise, with what ``kaggle`` itself said was wrong, if it did."""
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        old = version("kaggle").startswith("1.")
+    except PackageNotFoundError:
+        old = False
+    reasons = [line for line in said.splitlines() if line.startswith("Error:")]
+    advice = CREDENTIALS_HELP_KAGGLE_1 if old else CREDENTIALS_HELP
+    return KaggleCredentialsError("\n".join([*reasons, advice]))
+
 
 class KaggleCredentialsError(OSError):
     """There are no usable Kaggle credentials; the message says how to get them."""
@@ -63,35 +83,40 @@ def _import_kaggle_api():
     except ModuleNotFoundError as err:
         raise ModuleNotFoundError(f"{err}. Try `pip install kaggle`.") from err
     except (OSError, SystemExit) as err:
-        raise KaggleCredentialsError(CREDENTIALS_HELP) from err
+        raise _credentials_error() from err
     return api_cls
 
 
 def _authenticated_api():
     """The Kaggle API, logged in. Without credentials ``kaggle`` prints and exits: here it raises."""
+    said = io.StringIO()
     try:
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(said):
             api = (KaggleApi or _import_kaggle_api())()
             api.authenticate()
     except SystemExit as err:
-        raise KaggleCredentialsError(CREDENTIALS_HELP) from err
+        raise _credentials_error(said.getvalue()) from err
     except OSError as err:
         if type(err) is not OSError:  # a network error, or one that says enough
             raise
-        raise KaggleCredentialsError(CREDENTIALS_HELP) from err
+        raise _credentials_error(said.getvalue()) from err
     return api
 
 
 @contextlib.contextmanager
-def _explained(ref):
-    """Turn the HTTP errors of a call about ``ref`` into errors that say what to do."""
+def _explained(ref=None):
+    """Turn the errors of a call (about ``ref``, if one is given) into errors that say what to do."""
     try:
         yield
     except Exception as err:
         status = getattr(getattr(err, "response", None), "status_code", None)
         if status == 401:
-            raise KaggleCredentialsError(CREDENTIALS_HELP) from err
-        if status in (403, 404):
+            raise _credentials_error() from err
+        if (
+            ref and type(err) is Exception
+        ):  # how kaggle passes on an answer's error message
+            raise KeyError(f"{ref}: {err}") from err
+        if ref and status in (403, 404):
             raise KeyError(
                 f"{ref}: Kaggle has no such dataset, or it is private or needs its terms "
                 f"accepted at https://www.kaggle.com/datasets/{ref} (HTTP {status})"
@@ -117,6 +142,15 @@ class Record(dict):
         raise AttributeError(name)
 
 
+def _as_records(data):
+    """JSON data with every object in it a :class:`Record`."""
+    if isinstance(data, Mapping):
+        return Record({k: _as_records(v) for k, v in data.items()})
+    if isinstance(data, (list, tuple)):
+        return [_as_records(x) for x in data]
+    return data
+
+
 def _camel_case(name):
     first, *others = name.split("_")
     return first + "".join(other.capitalize() for other in others)
@@ -125,9 +159,9 @@ def _camel_case(name):
 def _record(item):
     """A :class:`Record` of an object of the Kaggle API (or of anything with attributes)."""
     if isinstance(item, Mapping):
-        return Record(item)
+        return _as_records(item)
     if hasattr(item, "to_dict"):
-        return Record(item.to_dict(ignore_defaults=False))
+        return _as_records(item.to_dict(ignore_defaults=False))
     return Record(vars(item))
 
 
@@ -234,7 +268,13 @@ _FILTER_NAMES = {
 }
 
 
-class KaggleDatasetInfoReader(Mapping):
+class _Head:
+    def head(self):
+        """The first ``(key, value)``, to see what is in there; ``None`` when it is empty."""
+        return next(((k, self[k]) for k in self), None)
+
+
+class KaggleDatasetInfoReader(_Head, Mapping):
     """The datasets a search finds: a mapping from refs to :class:`Record`.
 
     It asks Kaggle once, when it is first read, page by page up to ``max_n_pages``.
@@ -309,7 +349,8 @@ class KaggleDatasetInfoReader(Mapping):
     def _info_items_gen(self):
         page_num = self.start_page
         while (page_num - self.start_page) < self.max_n_pages:
-            items = self._source.dataset_list(page=page_num, **self.dataset_filt)
+            with _explained():
+                items = self._source.dataset_list(page=page_num, **self.dataset_filt)
             if not items:
                 self.max_pages_reached = True
                 break
@@ -329,6 +370,10 @@ class KaggleDatasetInfoReader(Mapping):
 
     def __iter__(self):
         yield from self.info_of_ref
+
+    def __contains__(self, k):
+        """Whether the search found it. (Never a download, whatever a value is.)"""
+        return k in self.info_of_ref
 
     def __getitem__(self, k):
         """The :class:`Record` of a dataset the search found."""
@@ -375,6 +420,10 @@ class KaggleBytesDatasetReader(KaggleDatasetInfoReader):
         found = sorted(Path(folder).glob("*.zip"))
         if not found:
             raise FileNotFoundError(f"No zip file found for dataset {ref} in {folder}")
+        if not is_zipfile(found[0]):  # kept, it would fail at every later read
+            raise OSError(
+                f"{ref}: what Kaggle sent is not a zip file. Try again later."
+            )
         return str(found[0])
 
 
@@ -399,7 +448,7 @@ class KaggleMetadataReader(KaggleDatasetInfoReader):
             data = json.loads(data)
         data = data.get("info") or data  # kaggle 2 writes the whole response
         url = f"https://www.kaggle.com/datasets/{ref}"
-        return Record({**data, "ref": ref, "url": url})
+        return _as_records({**data, "ref": ref, "url": url})
 
     def files(self, k):
         """The files of a dataset, without downloading it: a list of :class:`Record`."""
@@ -451,14 +500,14 @@ def handle_missing_dir(dirpath, prefix_msg="", ask_first=True, verbose=True):
         os.makedirs(dirpath, exist_ok=True)
 
 
-class _LocalByRef(MutableMapping):
+class _LocalByRef(_Head, MutableMapping):
     """``<rootdir>/<owner>/<dataset><suffix>`` files, by ref (or URL). Subclasses say what a value is."""
 
     suffix = ""
 
     def __init__(self, rootdir):
-        handle_missing_dir(rootdir)
-        self._folder = str(rootdir)
+        self._folder = os.path.expanduser(str(rootdir))
+        handle_missing_dir(self._folder)
 
     def path_of(self, k):
         """Where the file of a dataset is, or would be."""
@@ -481,6 +530,12 @@ class _LocalByRef(MutableMapping):
 
     def __delitem__(self, k):
         self._existing(k).unlink()
+
+    def clear(self):
+        """Refused: one call would lose every download. Delete refs one by one."""
+        raise NotImplementedError(
+            "clear is disabled, as it would delete every local copy: use `del s[ref]` for each."
+        )
 
     def _existing(self, k):
         path = self.path_of(k)
@@ -512,7 +567,7 @@ class LocalKaggleZips(_LocalByRef):
     suffix = ".zip"
 
     def __getitem__(self, k):
-        return ZipReader(str(self._existing(k)))
+        return FilesOfZip(str(self._existing(k)))
 
     def __setitem__(self, k, zip_bytes):
         self._put(k, zip_bytes)
@@ -525,18 +580,38 @@ class LocalKaggleMeta(_LocalByRef):
     suffix = ".json"
 
     def __getitem__(self, k):
+        return self._kept(k)
+
+    def _kept(self, k):
         path = self._existing(k)
         data = _current_form(json.loads(path.read_text(encoding="utf-8")))
         if not isinstance(data, dict):  # haggle 0.1.23 stored the path of a file here
             raise KeyError(k)
-        return Record(data)
+        return _as_records(data)
+
+    def _merge(self, k, record, *, unsaid):
+        """Add ``record`` to what is kept, except the values that say nothing."""
+        try:
+            known = self._kept(k)
+        except KeyError:
+            known = {}
+        new = {
+            f: v
+            for f, v in _record(record).items()
+            if v not in unsaid or f not in known
+        }
+        self[k] = merged = Record({**known, **new})
+        return merged
 
     def __setitem__(self, k, record):
         self._put(k, json.dumps(_record(record), default=str).encode())
 
     def append(self, item):
-        """Store a record under its own ``ref``."""
-        self[item.ref] = item
+        """Store a record under its own ``ref``, over what is kept of it.
+
+        A search gives no description or licences: what :meth:`KaggleMeta.refresh` found stays.
+        """
+        self._merge(item.ref, item, unsaid=(None, "", []))
 
     def extend(self, items):
         """Store each record under its own ``ref``."""
@@ -572,12 +647,7 @@ class KaggleMeta(LocalKaggleMeta):
 
     def refresh(self, k):
         """Ask Kaggle for the full record of a dataset, and add it to what is kept."""
-        try:
-            known = super().__getitem__(k)
-        except KeyError:
-            known = {}
-        self[k] = record = Record({**known, **self.remote[k]})
-        return record
+        return self._merge(k, self.remote[k], unsaid=(None,))
 
 
 kaggle_remote_datasets_bytes = KaggleBytesDatasetReader()
@@ -596,7 +666,7 @@ class KaggleDatasets(LocalKaggleZips):
     """
 
     def __init__(self, rootdir=DFLT_ROOTDIR, cache_metas_on_search=True):
-        rootdir = str(rootdir or DFLT_ROOTDIR)
+        rootdir = os.path.expanduser(str(rootdir or DFLT_ROOTDIR))
         handle_missing_dir(rootdir, "You (or defaults) asked for a rootdir...")
         if not os.path.isdir(rootdir):
             raise NotADirectoryError(f"haggle needs a folder to work in: {rootdir}")
@@ -629,7 +699,7 @@ class KaggleDatasets(LocalKaggleZips):
         return found
 
     def describe(self, dataset):
-        """The full record of a dataset (description, licences, size), asked of Kaggle now."""
+        """The full record of a dataset (its description and licences), asked of Kaggle now."""
         return self.meta.refresh(dataset)
 
     def files(self, dataset):
