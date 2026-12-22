@@ -7,12 +7,17 @@ build-backend = "hatchling.build"
 [project]
 name = "haggle"
 version = "0.1.23"
-description = "A facade to Kaggle data"
+description = "Search, inspect and download Kaggle datasets from Python, with a local cache: each dataset is a dict of its files"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 keywords = [
     "kaggle",
+    "dataset",
+    "datasets",
+    "download",
+    "search",
+    "machine-learning",
     "data",
 ]
 authors = []
@@ -25,10 +30,9 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-    "kaggle",
-    "six",  # kaggle imports it without declaring it (fails on a clean 3.12 env)
+    "kaggle>=1.7",
+    "six",  # kaggle 1 (Python 3.10) imports it without declaring it
     "dol",
-    "py2store",
 ]
 
 [project.urls]
@@ -173,3 +177,8 @@ ignore_paths = [
     "scrap/",
     "examples/",
 ]
+
+# An allowlist: `.claude/skills/haggle` is a link into `haggle/data/skills/`, and an sdist
+# that follows it leaves the folder itself out, from the wheel too.
+[tool.hatch.build.targets.sdist]
+only-include = ["haggle", "tests", "README.md", "LICENSE", "pyproject.toml"]
