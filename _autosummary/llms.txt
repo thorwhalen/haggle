@@ -1,13 +1,12 @@
 # haggle
 
-> A facade to Kaggle data
-
+> Search, inspect and download Kaggle datasets from Python, with a local cache: each dataset is a dict of its files
 
 ## Pages in this subsection
 
-- [haggle](haggle.html.md): Access to kaggle datasets the simplest way possible.
-- [haggle.dacc](haggle.dacc.html.md): Data access
-- [haggle.small_test](haggle.small_test.html.md): | &#96;simple_smoke_test&#96;()   |    |
+- [haggle](haggle.html.md): Search Kaggle datasets, inspect them, and download them once, as mappings.
+- [haggle.dacc](haggle.dacc.html.md): Kaggle datasets as mappings: search, inspect, download once, read from a local copy.
+- [haggle.small_test](haggle.small_test.html.md): | simple_smoke_test() | |
 
 ## Optional
 

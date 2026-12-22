@@ -4,6 +4,25 @@
 .. automodule:: haggle
 
    
+   .. rubric:: Functions
+
+   .. autosummary::
+   
+      get_kaggle_dataset
+   
+   .. rubric:: Classes
+
+   .. autosummary::
+   
+      KaggleDatasetInfoReader
+      KaggleDatasets
+   
+   .. rubric:: Exceptions
+
+   .. autosummary::
+   
+      KaggleCredentialsError
+   
 .. rubric:: Modules
 
 .. autosummary::

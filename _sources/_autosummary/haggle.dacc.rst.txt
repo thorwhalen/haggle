@@ -9,6 +9,8 @@ haggle.dacc
    .. autosummary::
    
       KaggleApi
+      FILES_PAGE_SIZE
+      CREDENTIALS_HELP_KAGGLE_1
    
    .. rubric:: Functions
 
@@ -32,5 +34,11 @@ haggle.dacc
       KaggleMetadataReader
       LocalKaggleMeta
       LocalKaggleZips
-      RelZipFiles
+      Record
+   
+   .. rubric:: Exceptions
+
+   .. autosummary::
+   
+      KaggleCredentialsError
    
