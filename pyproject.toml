@@ -30,7 +30,8 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-    "kaggle>=1.7",
+    "kaggle>=2; python_version >= '3.11'",
+    "kaggle>=1.7; python_version < '3.11'",
     "six",  # kaggle 1 (Python 3.10) imports it without declaring it
     "dol",
 ]

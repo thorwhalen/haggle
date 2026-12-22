@@ -195,7 +195,7 @@ def test_what_an_older_haggle_kept_is_still_read(s, client):
 def test_without_credentials_the_error_says_what_to_do(monkeypatch, tmp_path):
     class Api:
         def authenticate(self):
-            print("help for a terminal\nError: the token is quoted")
+            print("help for a terminal\nError: the token is quoted\nError: the token is quoted")
             raise SystemExit(1)
 
     monkeypatch.setattr(dacc, "KaggleApi", Api)
@@ -206,6 +206,7 @@ def test_without_credentials_the_error_says_what_to_do(monkeypatch, tmp_path):
             KaggleDatasets(tmp_path).search("bread")
         assert str(error.value).startswith("Error: the token is quoted")
         assert "help for a terminal" not in str(error.value)
+        assert str(error.value).count("quoted") == 1
     assert "KAGGLE_API_TOKEN" not in str(error.value)
 
 
@@ -266,6 +267,30 @@ def test_errors_of_a_search_and_of_an_unknown_dataset(s, client, monkeypatch):
     monkeypatch.setattr(client, "get_dataset_metadata", refused)
     with pytest.raises(KeyError, match="ada/loaves: Dataset not found"):
         s.describe(REF)
+
+
+@pytest.mark.parametrize("left", ["", '{"ref": "ada/loa', '"/tmp/x.json"'])
+def test_a_record_cut_short_is_asked_again_and_mended(s, left):
+    path = s.meta.path_of(REF)
+    for ask in (lambda: s.search("bread")[REF], lambda: s.meta[REF], lambda: s.describe(REF)):
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(left, encoding="utf-8")
+        assert ask()["title"] == "Loaves"
+        assert json.loads(path.read_text(encoding="utf-8"))["title"] == "Loaves"
+
+
+def test_bad_credentials_say_what_is_wrong(s, client, monkeypatch):
+    client.fail = 401
+    with pytest.raises(KaggleCredentialsError, match="^Error: Kaggle refused"):
+        s.describe(REF)
+
+    class Api:
+        def authenticate(self):
+            raise ValueError("Error: Missing username in configuration.")
+
+    monkeypatch.setattr(dacc, "KaggleApi", Api)
+    with pytest.raises(KaggleCredentialsError, match="^Error: Missing username"):
+        s.search("bread")
 
 
 def test_a_ref_never_leaves_the_folder(s):

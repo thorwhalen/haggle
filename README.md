@@ -78,7 +78,7 @@ zips/<owner>/<dataset>.zip      the datasets, as Kaggle serves them
 meta/<owner>/<dataset>.json     their records, from searches and from describe
 ```
 
-`s.meta` is a mapping over the second folder, so what you searched before can be searched again offline: `pd.DataFrame(s.meta.values())`. To keep no records of searches: `KaggleDatasets(cache_metas_on_search=False)`.
+`s.meta` is a mapping over the second folder, so what you found before makes one table: `pd.DataFrame(s.meta.values())`. To keep no records of searches: `KaggleDatasets(cache_metas_on_search=False)`.
 
 ### Beyond datasets
 

@@ -63,7 +63,9 @@ def _credentials_error(said=""):
         old = version("kaggle").startswith("1.")
     except PackageNotFoundError:
         old = False
-    reasons = [line for line in said.splitlines() if line.startswith("Error:")]
+    # once each: kaggle says it when it is imported, and again when asked to log in
+    lines = dict.fromkeys(line.strip() for line in said.splitlines())
+    reasons = [line for line in lines if line.startswith("Error:")]
     advice = CREDENTIALS_HELP_KAGGLE_1 if old else CREDENTIALS_HELP
     return KaggleCredentialsError("\n".join([*reasons, advice]))
 
@@ -84,6 +86,8 @@ def _import_kaggle_api():
         raise ModuleNotFoundError(f"{err}. Try `pip install kaggle`.") from err
     except (OSError, SystemExit) as err:
         raise _credentials_error() from err
+    except ValueError as err:  # kaggle 1, of a kaggle.json that lacks something
+        raise _credentials_error(str(err)) from err
     return api_cls
 
 
@@ -100,6 +104,8 @@ def _authenticated_api():
         if type(err) is not OSError:  # a network error, or one that says enough
             raise
         raise _credentials_error(said.getvalue()) from err
+    except ValueError as err:
+        raise _credentials_error(str(err)) from err
     return api
 
 
@@ -111,7 +117,10 @@ def _explained(ref=None):
     except Exception as err:
         status = getattr(getattr(err, "response", None), "status_code", None)
         if status == 401:
-            raise _credentials_error() from err
+            raise _credentials_error(
+                "Error: Kaggle refused the credentials it was given (HTTP 401): they may be "
+                "wrong, revoked or expired."
+            ) from err
         if (
             ref and type(err) is Exception
         ):  # how kaggle passes on an answer's error message
@@ -557,7 +566,13 @@ class _LocalByRef(_Head, MutableMapping):
 
     def _place(self, part, path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(part, path)
+        try:
+            os.replace(part, path)
+        except PermissionError as err:  # Windows, while the old copy is open
+            raise PermissionError(
+                f"{path} is in use, so it was not replaced: let go of what `s[ref]` gave "
+                "(`del files`), and try again."
+            ) from err
 
 
 @add_ipython_key_completions
@@ -584,7 +599,10 @@ class LocalKaggleMeta(_LocalByRef):
 
     def _kept(self, k):
         path = self._existing(k)
-        data = _current_form(json.loads(path.read_text(encoding="utf-8")))
+        try:
+            data = _current_form(json.loads(path.read_text(encoding="utf-8")))
+        except ValueError:  # cut short by a full disk or a crash: as good as not kept
+            raise KeyError(k) from None
         if not isinstance(data, dict):  # haggle 0.1.23 stored the path of a file here
             raise KeyError(k)
         return _as_records(data)
